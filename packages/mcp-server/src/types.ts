@@ -68,6 +68,8 @@ export interface ToolContext {
   prom: PromClient;
   search: SearchClient;
   readonly httpChecks: HttpChecks;
+  /** The pod template annotation a deploy pipeline stamps with the git commit it built. */
+  readonly commitAnnotation: string;
   signal: AbortSignal;
   log: (msg: string, meta?: Record<string, unknown>) => void;
 }

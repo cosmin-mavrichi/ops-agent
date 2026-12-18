@@ -28,6 +28,7 @@ export interface HarnessOptions {
   prom?: PromClient;
   search?: SearchClient;
   httpChecks?: HttpChecks;
+  commitAnnotation?: string;
   maxLevel?: Level;
   knownSecrets?: string[];
 }
@@ -48,6 +49,7 @@ export async function startHarness(opts: HarnessOptions) {
       prom: opts.prom ?? missingProm,
       search: opts.search ?? missingSearch,
       httpChecks: opts.httpChecks ?? DEFAULT_HTTP_CHECKS,
+      commitAnnotation: opts.commitAnnotation ?? DEFAULT_COMMIT_ANNOTATION,
       signal,
       log: () => {},
     }),
@@ -110,6 +112,7 @@ export function parseJson(text: string): any {
 }
 
 /** The server's defaults (config.ts). */
+export const DEFAULT_COMMIT_ANNOTATION = "org.opencontainers.image.revision";
 export const DEFAULT_HTTP_CHECKS: HttpChecks = { errorStatus: ["5xx"], errorPct: 5, p95Ms: 1000 };
 
 const notInThisTest = (adapter: string) => async (): Promise<never> => {

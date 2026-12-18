@@ -228,8 +228,13 @@ reported as `not_installed`. A change close in time is a lead, not a cause: the 
      selectors, IP ranges) and ports, or "all denied". The API keeps no history, so an update shows the policy as it
      is now, and a deleted policy leaves nothing to read. Integration test on k3s (a create, then a patch read as a
      change); lab scenario `network-policy` (a policy meant for the web frontend shuts out the api), diagnosed correctly (2026-11-25).
-   - **Git revision** (next): the deployed revision from Argo CD or Flux status, or a commit annotation the
-     pipeline sets.
+   - **Git revision** (landed, PR pending review): each rollout in `k8s_changes` carries the git commit the deploy
+     pipeline stamps on the pod template, read from one annotation (`OPS_K8S_COMMIT_ANNOTATION`, default
+     `org.opencontainers.image.revision`, validated at boot). Only a value that looks like a git revision (7 to 64
+     hex characters) is returned, shortened; anything else reads "(not a git revision)", since an annotation can
+     hold anything. The annotation is left out of the template comparison, so a redeploy of the same build with a
+     new commit is not reported as a changed template. No new RBAC: the ReplicaSets were already read. Owner's
+     choice (2026-11-25): the annotation, which works with any pipeline, over Argo CD or Flux status (backlog).
 
 ## Backlog
 
@@ -267,6 +272,8 @@ Smaller items, not tied to a step. Move into a step when picked up.
   schema when an app uses another, and Graphile Worker (the other common Postgres queue) when one needs it.
 - **Stuck backups.** A backup to an unreachable object store stays `running` for a long time instead of
   failing; `k8s_pg_backups` could flag one running far longer than usual.
+- **GitOps status.** Argo CD Application or Flux Kustomization/HelmRelease status (synced revision, failed syncs)
+  for setups that deploy that way; needs a Role in their namespace and narrow types (their specs can hold values).
 - **Date cache flushes.** `redis_changes` counts FLUSHALL/FLUSHDB since start but cannot say when they ran. Where
   Prometheus scrapes redis_exporter, read `redis_db_keys` to date the key count drop.
 - **Dependency policy cleanup.** Drop the `minimumReleaseAgeExclude` entries for vitest 5.1.1 once it is older than

@@ -30,6 +30,7 @@ interface Change {
   readonly object: string;
   readonly change: string;
   readonly current?: true;
+  readonly commit?: string;
 }
 
 const MAX_CHANGES = 50;
@@ -42,6 +43,7 @@ function rolloutChange(rollout: Rollout, now: Date): Change {
     rollout.kind === "rollback"
       ? `rolled back at an unknown time to an earlier template: ${rollout.change}`
       : rollout.change;
+  const commit = rollout.commit === null ? {} : { commit: rollout.commit };
   return {
     at_ago_s: at,
     kind: rollout.kind,
@@ -49,6 +51,7 @@ function rolloutChange(rollout: Rollout, now: Date): Change {
     object: `Deployment/${rollout.deployment}`,
     change: `revision ${rollout.revision}, ${what}`,
     ...(rollout.current ? { current: true } : {}),
+    ...commit,
   };
 }
 
@@ -141,7 +144,8 @@ export const k8sChanges = defineTool({
     "same images with a changed pod template, i.e. env, config, resources or probes), rollbacks, Jobs that ran " +
     "(e.g. a database migration) and how they ended, NetworkPolicies created or changed (with which traffic they " +
     "now allow; a deleted one leaves no trace), and pods of one ReplicaSet running different builds of the " +
-    "same image tag. Most incidents start right after a change: compare `at_ago_s` with when the trouble began. " +
+    "same image tag. A rollout's `commit` is the git commit the deploy pipeline stamped on it, when it does. " +
+    "Most incidents start right after a change: compare `at_ago_s` with when the trouble began. " +
     "A change close in time is a lead, not proof: confirm it in logs or metrics before naming it the cause. " +
     "Env and config values are never returned.",
   input: {
@@ -150,12 +154,15 @@ export const k8sChanges = defineTool({
   },
   timeoutMs: 8_000,
 
-  async run({ namespace, since_minutes }, { k8s, signal }) {
+  async run({ namespace, since_minutes }, { k8s, commitAnnotation, signal }) {
     const now = new Date();
     const cutoff = now.getTime() - since_minutes * 60_000;
     const read = await Promise.all(allowedNamespaces(k8s, namespace).map((ns) => readNamespace(k8s, ns, signal)));
 
-    const rollouts = rolloutsOf(read.flatMap((ns) => ns.replicaSets))
+    const rollouts = rolloutsOf(
+      read.flatMap((ns) => ns.replicaSets),
+      commitAnnotation,
+    )
       .filter((rollout) => isRecent(rollout, cutoff))
       .map((rollout) => rolloutChange(rollout, now));
     const recentJobs = read.flatMap((ns) => ns.jobs).filter((job) => Date.parse(job.status?.startTime ?? "") >= cutoff);

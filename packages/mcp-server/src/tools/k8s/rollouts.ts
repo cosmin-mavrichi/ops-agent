@@ -5,6 +5,10 @@ const REVISION_HISTORY = "deployment.kubernetes.io/revision-history";
 const RESTARTED_AT = "kubectl.kubernetes.io/restartedAt";
 // The deployment controller labels each ReplicaSet's template with its own hash, so no two templates match with it.
 const TEMPLATE_HASH = "pod-template-hash";
+// Only a value that looks like a git revision is returned: an annotation can hold anything, and a wrong key could
+// point at one that holds a URL with a token in it.
+const GIT_REVISION = /^[0-9a-f]{7,64}$/i;
+const SHORT_REVISION = 12;
 // Helm charts commonly stamp the pod template with a hash of the config they mount, e.g. checksum/config.
 const CHECKSUM_PREFIX = "checksum/";
 
@@ -49,6 +53,8 @@ export interface Rollout {
   readonly createdAt: number;
   readonly change: string;
   readonly current: boolean;
+  /** The template's commit annotation, shortened; null when it has none. */
+  readonly commit: string | null;
 }
 
 /** Map.groupBy, which the ES2023 library this package targets does not declare. */
@@ -90,8 +96,15 @@ function changedChecksums(before: ReplicaSet, after: ReplicaSet): readonly strin
     .map(([key]) => key);
 }
 
-function withoutRestartAnnotation(rs: ReplicaSet): Readonly<Record<string, string>> {
-  const { [RESTARTED_AT]: _restart, ...annotations } = templateAnnotations(rs);
+/** The template's commit as shown: shortened, or a note when the value is not a git revision. */
+export function commitOf(rs: ReplicaSet, commitKey: string): string | null {
+  const value = templateAnnotations(rs)[commitKey];
+  if (value === undefined) return null;
+  return GIT_REVISION.test(value) ? value.slice(0, SHORT_REVISION).toLowerCase() : "(not a git revision)";
+}
+
+function withoutRevisionAnnotations(rs: ReplicaSet, commitKey: string): Readonly<Record<string, string>> {
+  const { [RESTARTED_AT]: _restart, [commitKey]: _commit, ...annotations } = templateAnnotations(rs);
   return annotations;
 }
 
@@ -101,25 +114,29 @@ function withoutHashLabel(rs: ReplicaSet): Readonly<Record<string, string>> {
 }
 
 /**
- * The template's hash, apart from what every revision or restart sets. Templates hold env values, so they are only
- * hashed and compared: neither the template nor its hash is ever returned.
+ * The template's hash, apart from what every revision, restart or new commit sets. Templates hold env values, so they
+ * are only hashed and compared: neither the template nor its hash is ever returned.
  */
-function fingerprint(rs: ReplicaSet): string {
+function fingerprint(rs: ReplicaSet, commitKey: string): string {
   const template = rs.spec?.template;
-  const metadata = { ...template?.metadata, labels: withoutHashLabel(rs), annotations: withoutRestartAnnotation(rs) };
+  const annotations = withoutRevisionAnnotations(rs, commitKey);
+  const metadata = { ...template?.metadata, labels: withoutHashLabel(rs), annotations };
   return createHash("sha256")
     .update(JSON.stringify({ ...template, metadata }))
     .digest("hex");
 }
 
-const sameExceptRestart = (before: ReplicaSet, after: ReplicaSet) => fingerprint(before) === fingerprint(after);
-
 /** What changed between two consecutive revisions, without saying what env or config now holds. */
-export function describeChange(before: ReplicaSet | undefined, after: ReplicaSet): string {
+export function describeChange(before: ReplicaSet | undefined, after: ReplicaSet, commitKey: string): string {
   if (before === undefined) return "oldest revision kept in the history";
   const images = imageChanges(before, after);
   if (images.length > 0) return images.join("; ");
-  if (sameExceptRestart(before, after)) return "restart (kubectl rollout restart): nothing else changed";
+  if (fingerprint(before, commitKey) === fingerprint(after, commitKey)) {
+    // Raw values: two different non-revisions both show as "(not a git revision)".
+    const newCommit = templateAnnotations(before)[commitKey] !== templateAnnotations(after)[commitKey];
+    if (newCommit) return "same images and template, new commit: a redeploy of the same build";
+    return "restart (kubectl rollout restart): nothing else changed";
+  }
   const checksums = changedChecksums(before, after);
   if (checksums.length > 0) return `same images, config changed (${checksums.join(", ")})`;
   return "same images, pod template changed: env, config, resources or probes";
@@ -128,22 +145,29 @@ export function describeChange(before: ReplicaSet | undefined, after: ReplicaSet
 // An old ReplicaSet brought back gets a new revision and lists its old ones in revision-history.
 const kindOf = (rs: ReplicaSet): RolloutKind => (rs.metadata.annotations?.[REVISION_HISTORY] ? "rollback" : "rollout");
 
-function rolloutsOfOne(namespace: string, deployment: string, sets: readonly ReplicaSet[]): readonly Rollout[] {
+interface Deployment {
+  readonly namespace: string;
+  readonly name: string;
+  readonly sets: readonly ReplicaSet[];
+}
+
+function rolloutsOfOne({ namespace, name, sets }: Deployment, commitKey: string): readonly Rollout[] {
   const byRevision = sets.toSorted((a, b) => revisionOf(a) - revisionOf(b));
   const latest = byRevision.at(-1);
   return byRevision.map((rs, index) => ({
     kind: kindOf(rs),
     namespace,
-    deployment,
+    deployment: name,
     revision: revisionOf(rs),
     createdAt: createdAtOf(rs),
-    change: describeChange(byRevision[index - 1], rs),
+    change: describeChange(byRevision[index - 1], rs, commitKey),
     current: rs === latest,
+    commit: commitOf(rs, commitKey),
   }));
 }
 
 /** Every deployment's revisions still on record (revisionHistoryLimit, 10 by default), oldest first per deployment. */
-export function rolloutsOf(sets: readonly ReplicaSet[]): readonly Rollout[] {
+export function rolloutsOf(sets: readonly ReplicaSet[], commitKey: string): readonly Rollout[] {
   const groups = groupBy(
     sets.filter((rs) => deploymentOf(rs) !== undefined && hasRevision(rs)),
     (rs) => `${rs.metadata.namespace}/${deploymentOf(rs)}`,
@@ -152,7 +176,7 @@ export function rolloutsOf(sets: readonly ReplicaSet[]): readonly Rollout[] {
     const first = group[0];
     const deployment = first ? deploymentOf(first) : undefined;
     if (!first || !deployment) return [];
-    return rolloutsOfOne(first.metadata.namespace, deployment, group);
+    return rolloutsOfOne({ namespace: first.metadata.namespace, name: deployment, sets: group }, commitKey);
   });
 }
 

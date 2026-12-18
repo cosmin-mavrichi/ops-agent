@@ -41,6 +41,7 @@ All settings are environment variables. stdout is the MCP channel; logs go to st
 | `OPS_K8S_NAMESPACES`                    | no       | comma-separated namespaces the agent may inspect; unset = no Kubernetes tools                                                          |
 | `OPS_K8S_SERVER`                        | no       | API server URL when running outside the cluster (in a pod the ServiceAccount provides it)                                              |
 | `OPS_K8S_TOKEN_FILE`, `OPS_K8S_CA_FILE` | no       | override the mounted ServiceAccount token and CA paths                                                                                 |
+| `OPS_K8S_COMMIT_ANNOTATION`             | no       | pod template annotation with the deployed git commit (default `org.opencontainers.image.revision`)                                     |
 | `OPS_KNOWN_SECRETS`                     | no       | comma-separated values scrubbed verbatim from all output                                                                               |
 | `OPS_KNOWN_SECRETS_DIR`                 | no       | directory with one value per file (a mounted Kubernetes Secret), scrubbed the same way                                                 |
 | `OPS_MAX_LEVEL`                         | no       | must be `1` (read-only) in v1; anything higher refuses to boot                                                                         |

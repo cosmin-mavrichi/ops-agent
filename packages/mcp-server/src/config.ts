@@ -5,6 +5,9 @@ const SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
 // A status code (503) or class (5xx). It goes into PromQL, so nothing else may pass.
 const HTTP_STATUS = /^[1-5](\d\d|xx)$/;
 
+// An optional DNS-subdomain prefix and a name of up to 63 characters, as Kubernetes allows for annotation keys.
+const ANNOTATION_KEY = /^([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?\/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/;
+
 const Env = z.object({
   OPS_PG_URL: z.url(),
   OPS_MAX_LEVEL: z.coerce.number().int().min(1).max(3).default(1),
@@ -18,6 +21,11 @@ const Env = z.object({
   OPS_K8S_SERVER: z.url().optional(),
   OPS_K8S_TOKEN_FILE: z.string().default(`${SA_DIR}/token`),
   OPS_K8S_CA_FILE: z.string().default(`${SA_DIR}/ca.crt`),
+  /** Pod template annotation holding the deployed git commit; only values that look like one are shown. */
+  OPS_K8S_COMMIT_ANNOTATION: z
+    .string()
+    .regex(ANNOTATION_KEY, "OPS_K8S_COMMIT_ANNOTATION must be an annotation key such as example.com/git-commit")
+    .default("org.opencontainers.image.revision"),
   KUBERNETES_SERVICE_HOST: z.string().optional(),
   KUBERNETES_SERVICE_PORT: z.string().default("443"),
   /** Redis URL with the ops_ro ACL user, e.g. redis://ops_ro:pw@redis:6379. Unset = no Redis tools. */
@@ -54,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     knownSecretsDir: vars.OPS_KNOWN_SECRETS_DIR,
     k8s: k8sConfig(vars),
     httpChecks: httpChecksConfig(vars),
+    commitAnnotation: vars.OPS_K8S_COMMIT_ANNOTATION,
   };
 }
 

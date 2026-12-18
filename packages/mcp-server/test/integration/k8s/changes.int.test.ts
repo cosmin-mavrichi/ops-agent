@@ -6,6 +6,8 @@ import { startHarness } from "../../harness.js";
 import { type K3sFixture, startK3s } from "./k8s-fixture.js";
 
 const ENV_SECRET = "planted-rollout-env-6604";
+// What a deploy pipeline stamps on the pod template; the server reads this key by default.
+const COMMIT = "4f1c2a9be07d3a5c8e61b2f4d9a07c3e5b8f1d26";
 const JOB_SECRET = "planted-job-env-1187";
 // The same image under its full name: a new image string for the rollout without another pull.
 const IMAGE = "busybox:1.37";
@@ -19,7 +21,9 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: api } }
   template:
-    metadata: { labels: { app: api } }
+    metadata:
+      labels: { app: api }
+      annotations: { org.opencontainers.image.revision: ${COMMIT} }
     spec:
       terminationGracePeriodSeconds: 1
       containers:
@@ -85,8 +89,11 @@ afterAll(async () => {
   await k3s?.stop();
 });
 
-const changeOf = (changes: ReadonlyArray<{ object: string; change: string }>, object: string, prefix: string) =>
-  changes.find((each) => each.object === object && each.change.startsWith(prefix));
+const changeOf = (
+  changes: ReadonlyArray<{ object: string; change: string; commit?: string }>,
+  object: string,
+  prefix: string,
+) => changes.find((each) => each.object === object && each.change.startsWith(prefix));
 
 describe("k8s_changes on k3s, as the ops-ro ServiceAccount", () => {
   it("tells rollouts apart, and reports both Jobs and the policy change", async () => {
@@ -97,6 +104,7 @@ describe("k8s_changes on k3s, as the ops-ro ServiceAccount", () => {
       expect(changeOf(changes, "Deployment/api", "revision 2,")?.change).toBe(
         `revision 2, image api: ${IMAGE} → ${SAME_IMAGE_FULL_NAME}`,
       );
+      expect(changeOf(changes, "Deployment/api", "revision 2,")?.commit).toBe(COMMIT.slice(0, 12));
       expect(changeOf(changes, "Deployment/api", "revision 3,")?.change).toBe(
         "revision 3, restart (kubectl rollout restart): nothing else changed",
       );

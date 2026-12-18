@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { k8sChanges } from "../../../src/tools/k8s/changes.js";
-import { describeChange, imageDrift, type ReplicaSet, rolloutsOf } from "../../../src/tools/k8s/rollouts.js";
-import { useHarness } from "../../harness.js";
+import { commitOf, describeChange, imageDrift, type ReplicaSet, rolloutsOf } from "../../../src/tools/k8s/rollouts.js";
+import { DEFAULT_COMMIT_ANNOTATION, useHarness } from "../../harness.js";
 import { ago, fakeK8s, NOW } from "./fake-k8s.js";
 
 const ENV_SECRET = "planted-template-env-5531";
+const COMMIT = DEFAULT_COMMIT_ANNOTATION;
+const SHA_A = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+const SHA_B = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
 
 interface Revision {
   readonly revision: number;
@@ -60,7 +63,7 @@ const v1 = { revision: 1, image: "shop/api:1.4.0", createdAgoS: 7_200 };
 describe("describeChange", () => {
   it("names the image that changed", () => {
     const after = replicaSet("api", { ...v1, revision: 2, image: "shop/api:1.5.0" });
-    expect(describeChange(replicaSet("api", v1), after)).toBe("image api: shop/api:1.4.0 → shop/api:1.5.0");
+    expect(describeChange(replicaSet("api", v1), after, COMMIT)).toBe("image api: shop/api:1.4.0 → shop/api:1.5.0");
   });
 
   it("tells a plain restart from a template change", () => {
@@ -69,21 +72,56 @@ describe("describeChange", () => {
       revision: 2,
       annotations: { "kubectl.kubernetes.io/restartedAt": "now" },
     });
-    expect(describeChange(replicaSet("api", v1), restarted)).toBe(
+    expect(describeChange(replicaSet("api", v1), restarted, COMMIT)).toBe(
       "restart (kubectl rollout restart): nothing else changed",
     );
   });
 
   it("says the template changed without saying what env now holds", () => {
     const changedEnv = replicaSet("api", { ...v1, env: "another-value" });
-    const change = describeChange(replicaSet("api", v1), changedEnv);
+    const change = describeChange(replicaSet("api", v1), changedEnv, COMMIT);
     expect(change).toBe("same images, pod template changed: env, config, resources or probes");
   });
 
   it("names a changed config checksum annotation, but not its value", () => {
     const before = replicaSet("api", { ...v1, annotations: { "checksum/config": "aaa" } });
     const after = replicaSet("api", { ...v1, annotations: { "checksum/config": "bbb" } });
-    expect(describeChange(before, after)).toBe("same images, config changed (checksum/config)");
+    expect(describeChange(before, after, COMMIT)).toBe("same images, config changed (checksum/config)");
+  });
+});
+
+describe("commits", () => {
+  const withCommit = (revision: number, commit: string) =>
+    replicaSet("api", { ...v1, revision, annotations: { [COMMIT]: commit } });
+
+  it("shows a rollout's commit, shortened, and nothing without one", () => {
+    expect(commitOf(withCommit(1, SHA_A), COMMIT)).toBe("1a2b3c4d5e6f");
+    expect(commitOf(replicaSet("api", v1), COMMIT)).toBeNull();
+  });
+
+  it("never returns an annotation value that is not a git revision", () => {
+    const leaky = withCommit(1, "https://deploy:ghp_plantedtoken9921@github.com/shop/api");
+    expect(commitOf(leaky, COMMIT)).toBe("(not a git revision)");
+  });
+
+  it("tells a redeploy of the same build with a new commit from a template change", () => {
+    expect(describeChange(withCommit(1, SHA_A), withCommit(2, SHA_B), COMMIT)).toBe(
+      "same images and template, new commit: a redeploy of the same build",
+    );
+  });
+
+  it("sees a change between two values that are not git revisions", () => {
+    expect(describeChange(withCommit(1, "build-41"), withCommit(2, "build-42"), COMMIT)).toBe(
+      "same images and template, new commit: a redeploy of the same build",
+    );
+  });
+
+  it("puts each revision's commit on its rollout", () => {
+    const sets = [
+      withCommit(1, SHA_A),
+      replicaSet("api", { revision: 2, image: "shop/api:1.5.0", createdAgoS: 600, annotations: { [COMMIT]: SHA_B } }),
+    ];
+    expect(rolloutsOf(sets, COMMIT).map((rollout) => rollout.commit)).toEqual(["1a2b3c4d5e6f", "9f8e7d6c5b4a"]);
   });
 });
 
@@ -94,7 +132,7 @@ describe("rolloutsOf", () => {
       replicaSet("api", { revision: 2, image: "shop/api:1.5.0", createdAgoS: 600 }),
       replicaSet("worker", { revision: 1, image: "shop/worker:2.0.0", createdAgoS: 60 }),
     ];
-    const rollouts = rolloutsOf(sets);
+    const rollouts = rolloutsOf(sets, COMMIT);
     expect(
       rollouts.map(({ deployment, revision, kind, current }) => ({ deployment, revision, kind, current })),
     ).toEqual([
@@ -111,8 +149,8 @@ describe("rolloutsOf, ReplicaSets it cannot place", () => {
     const owned = replicaSet("api", v1);
     const unowned = { ...owned, metadata: { ...owned.metadata, ownerReferences: [] } };
     const unnumbered = { ...owned, metadata: { ...owned.metadata, annotations: {} } };
-    expect(rolloutsOf([unowned, unnumbered])).toEqual([]);
-    expect(rolloutsOf([owned, unnumbered]).map((rollout) => rollout.revision)).toEqual([1]);
+    expect(rolloutsOf([unowned, unnumbered], COMMIT)).toEqual([]);
+    expect(rolloutsOf([owned, unnumbered], COMMIT).map((rollout) => rollout.revision)).toEqual([1]);
   });
 });
 
@@ -268,6 +306,15 @@ describe("k8s_changes (unit)", () => {
     ]);
     expect(json.problems).toEqual([]);
     expect(k8s.calls.map((call) => call.path)).toContain("/apis/networking.k8s.io/v1/namespaces/app/networkpolicies");
+  });
+
+  it("reads the commit from the annotation the operator configured", async () => {
+    const key = "example.com/git-commit";
+    const stamped = replicaSet("api", { ...v1, createdAgoS: 60, annotations: { [key]: SHA_A } });
+    const k8s = fakeK8s({ "/replicasets": { items: [stamped] } }, ["app"]);
+    const h = await harness({ tools: [k8sChanges], k8s: k8s.client, commitAnnotation: key });
+    const { json } = await h.call("k8s_changes");
+    expect(json.changes).toEqual([expect.objectContaining({ object: "Deployment/api", commit: "1a2b3c4d5e6f" })]);
   });
 
   it("never returns template env, commands, annotations or Job messages", async () => {

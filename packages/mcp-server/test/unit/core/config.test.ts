@@ -165,3 +165,19 @@ describe("loadConfig: search", () => {
     expect(() => loadConfig({ ...base, OPS_SEARCH_URL: url })).toThrow();
   });
 });
+
+describe("loadConfig: commit annotation", () => {
+  const base = { OPS_PG_URL: PG_URL };
+
+  it("reads the OCI revision annotation by default", () => {
+    expect(loadConfig(base).commitAnnotation).toBe("org.opencontainers.image.revision");
+  });
+
+  it.each(["example.com/git-commit", "git-sha"])("takes the annotation key %s", (key) => {
+    expect(loadConfig({ ...base, OPS_K8S_COMMIT_ANNOTATION: key }).commitAnnotation).toBe(key);
+  });
+
+  it.each(["", "a/b/c", "has space", "/no-prefix", "x".repeat(64)])("refuses %j", (key) => {
+    expect(() => loadConfig({ ...base, OPS_K8S_COMMIT_ANNOTATION: key })).toThrow(/OPS_K8S_COMMIT_ANNOTATION/);
+  });
+});

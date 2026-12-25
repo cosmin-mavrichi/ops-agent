@@ -1,7 +1,7 @@
 # The watcher and the read-only MCP server in one image: the watcher starts the server as a child process over
 # stdio and passes it only the server's own settings (docs/watcher.md). Deploy: docs/deploy.md.
 # Base image pinned by digest; Dependabot updates it (.github/dependabot.yml).
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/mcp-server/package.json packages/mcp-server/
@@ -15,7 +15,7 @@ RUN pnpm --filter @ops-agent/mcp-server --filter @ops-agent/watcher build \
  && pnpm --filter @ops-agent/mcp-server deploy --prod /out/mcp-server \
  && pnpm --filter @ops-agent/watcher deploy --prod /out/watcher
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 LABEL org.opencontainers.image.source="https://github.com/cosmin-mavrichi/ops-agent" \
       org.opencontainers.image.description="Read-only ops agent: watcher and MCP server" \
       org.opencontainers.image.licenses="UNLICENSED"
